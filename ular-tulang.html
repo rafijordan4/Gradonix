@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Naga Pengejar FIXED</title>
+    <style>
+        * { margin: 0; padding: 0; }
+        body { background: #000; height: 100vh; overflow: hidden; }
+        canvas { width: 100%; height: 100%; }
+        #gameOver {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-family: Arial;
+            text-align: center;
+            z-index: 20;
+            display: none;
+        }
+        #gameOver h1 { font-size: 40px; margin-bottom: 20px; }
+        #gameOver p { font-size: 24px; margin-bottom: 30px; }
+        #restartBtn {
+            padding: 10px 25px;
+            background: #fff;
+            color: #000;
+            border: none;
+            border-radius: 5px;
+            font-size: 20px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <div id="gameOver">
+        <h1>GAME OVER</h1>
+        <p>Skor Kamu: <span id="finalScore">0</span></p>
+        <button id="restartBtn">Main Lagi</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const gameOverEl = document.getElementById('gameOver');
+        const finalScoreEl = document.getElementById('finalScore');
+        const restartBtn = document.getElementById('restartBtn');
+
+        // Atur canvas BENAR
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        // Variabel game
+        let target = { x: canvas.width/2, y: canvas.height/2 };
+        let snake = [];
+        let obstacles = [];
+        const segmentCount = 20;
+        let followSpeed = 7;
+        const wingSegments = [2, 5, 8, 11];
+        const obstacleCount = 8;
+        const obstacleSize = 25;
+        const minDistanceBetweenObstacles = 60;
+        const minDistanceFromSnake = 150;
+        let score = 0;
+        let isGameOver = false;
+        let currentColorTheme = {
+            start: [255,255,255],
+            end: [40,40,40]
+        };
+
+        // Cek jarak antar objek
+        function isTooClose(newObj, existingObjs, minDist) {
+            for (const obj of existingObjs) {
+                const distance = Math.sqrt(
+                    Math.pow(newObj.x - obj.x, 2) + 
+                    Math.pow(newObj.y - obj.y, 2)
+                );
+                if (distance < (newObj.size + obj.size) / 2 + minDist) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Inisialisasi game
+        function initGame() {
+            // Reset naga
+            snake = [];
+            for (let i = 0; i < segmentCount; i++) {
+                snake.push({ x: canvas.width/2 - (i * 6), y: canvas.height/2 });
+            }
+
+            // Reset halangan (FIXED loop nya!)
+            obstacles = [];
+            for (let i = 0; i < obstacleCount; i++) {
+                let x, y;
+                let newObstacle;
+                let tooClose = true;
+
+                // Loop sampai dapet posisi aman (TANPA ERROR)
+                let maxAttempts = 50; // Batasi percobaan agar tidak macet
+                let attempts = 0;
+                while (tooClose && attempts < maxAttempts) {
+                    x = Math.random() * (canvas.width - obstacleSize * 2) + obstacleSize;
+                    y = Math.random() * (canvas.height - obstacleSize * 2) + obstacleSize;
+                    
+                    newObstacle = { x, y, size: obstacleSize };
+
+                    const tooCloseToSnake = Math.sqrt(
+                        Math.pow(x - canvas.width/2, 2) + 
+                        Math.pow(y - canvas.height/2, 2)
+                    ) < minDistanceFromSnake;
+
+                    const tooCloseToObstacles = isTooClose(newObstacle, obstacles, minDistanceBetweenObstacles);
+
+                    tooClose = tooCloseToSnake || tooCloseToObstacles;
+                    attempts++;
+                }
+
+                // Tambah halangan meskipun melewati batas percobaan
+                if (newObstacle) {
+                    obstacles.push(newObstacle);
+                }
+            }
+
+            // Reset semua
+            score = 0;
+            followSpeed = 7;
+            currentColorTheme = { start: [255,255,255], end: [40,40,40] };
+            isGameOver = false;
+            gameOverEl.style.display = 'none';
+        }
+
+        // Ambil posisi target
+        function getTargetPos(e) {
+            if (isGameOver) return;
+            const pos = e.touches ? e.touches[0] : e;
+            target.x = pos.clientX;
+            target.y = pos.clientY;
+        }
+        window.addEventListener('mousemove', getTargetPos);
+        window.addEventListener('touchmove', getTargetPos);
+
+        // Ubah warna dan speed
+        function checkLevelUp() {
+            const roundedScore = Math.floor(score);
+            if (roundedScore >= 100 && roundedScore < 200 && currentColorTheme.start[0] === 255) {
+                currentColorTheme = { start: [255,50,50], end: [100,20,20] };
+                followSpeed = 8.5;
+            } else if (roundedScore >= 200 && roundedScore < 300 && currentColorTheme.start[2] !== 255) {
+                currentColorTheme = { start: [50,50,255], end: [20,20,100] };
+                followSpeed = 10;
+            } else if (roundedScore >= 300 && currentColorTheme.start[1] !== 255) {
+                currentColorTheme = { start: [50,255,50], end: [20,100,20] };
+                followSpeed = 11.5;
+            }
+        }
+
+        // Gerakan naga
+        function moveSnake() {
+            if (isGameOver) return;
+
+            const head = snake[0];
+            const dx = target.x - head.x;
+            const dy = target.y - head.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            if (distance > 15) {
+                head.x += (dx / distance) * (followSpeed / 1.8);
+                head.y += (dy / distance) * (followSpeed / 1.8);
+            }
+
+            for (let i = 1; i < snake.length; i++) {
+                const prev = snake[i-1];
+                const curr = snake[i];
+                const dxSeg = prev.x - curr.x;
+                const dySeg = prev.y - curr.y;
+                const distSeg = Math.sqrt(dxSeg * dxSeg + dySeg * dySeg);
+
+                if (distSeg > 10) {
+                    curr.x += (dxSeg / distSeg) * followSpeed;
+                    curr.y += (dySeg / distSeg) * followSpeed;
+                }
+            }
+
+            score += 0.1;
+            checkLevelUp();
+        }
+
+        // Cek tabrakan
+        function checkCollision() {
+            if (isGameOver) return;
+
+            const head = snake[0];
+            for (const obs of obstacles) {
+                const distance = Math.sqrt(
+                    Math.pow(head.x - obs.x, 2) + 
+                    Math.pow(head.y - obs.y, 2)
+                );
+
+                if (distance < (15 / 2) + (obs.size / 2)) {
+                    gameOver();
+                    break;
+                }
+            }
+        }
+
+        // Game over
+        function gameOver() {
+            isGameOver = true;
+            finalScoreEl.textContent = Math.floor(score);
+            gameOverEl.style.display = 'block';
+        }
+
+        // Gradasi warna
+        function getColor(index) {
+            const startR = currentColorTheme.start[0];
+            const startG = currentColorTheme.start[1];
+            const startB = currentColorTheme.start[2];
+            const endR = currentColorTheme.end[0];
+            const endG = currentColorTheme.end[1];
+            const endB = currentColorTheme.end[2];
+
+            const r = startR - ((startR - endR) / segmentCount) * index;
+            const g = startG - ((startG - endG) / segmentCount) * index;
+            const b = startB - ((startB - endB) / segmentCount) * index;
+
+            return `rgb(${Math.floor(r)}, ${Math.floor(g)}, ${Math.floor(b)})`;
+        }
+
+        // Gambar kepala
+        function drawHead(segment) {
+            const dx = target.x - segment.x;
+            const dy = target.y - segment.y;
+            const angle = Math.atan2(dy, dx);
+
+            ctx.save();
+            ctx.translate(segment.x, segment.y);
+            ctx.rotate(angle);
+
+            ctx.fillStyle = getColor(0);
+            ctx.strokeStyle = getColor(0);
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(15, 0);
+            ctx.lineTo(-8, 10);
+            ctx.lineTo(-12, 0);
+            ctx.lineTo(-8, -10);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(8, 3, 2, 0, Math.PI * 2);
+            ctx.arc(8, -3, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        // Gambar sayap
+        function drawWings(segment, index, prevSegment) {
+            const dx = prevSegment.x - segment.x;
+            const dy = prevSegment.y - segment.y;
+            const angle = Math.atan2(dy, dx);
+            const wingFlap = Math.sin(Date.now() / 150 + index) * 5;
+
+            ctx.save();
+            ctx.translate(segment.x, segment.y);
+            ctx.rotate(angle + (wingFlap * 0.05));
+
+            ctx.fillStyle = `${getColor(index)}90`;
+            ctx.strokeStyle = getColor(index);
+            ctx.lineWidth = 1;
+
+            // Sayap kiri
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(-15, 8 + wingFlap);
+            ctx.lineTo(-10, -2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Sayap kanan
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(-15, -8 - wingFlap);
+            ctx.lineTo(-10, 2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        // Gambar badan
+        function drawBodySegment(segment, index, prevSegment) {
+            const dx = prevSegment.x - segment.x;
+            const dy = prevSegment.y - segment.y;
+            const angle = Math.atan2(dy, dx);
+
+            const sizeX = 10 - (index * 0.3);
+            const sizeY = 7 - (index * 0.2);
+
+            ctx.save();
+            ctx.translate(segment.x, segment.y);
+            ctx.rotate(angle);
+
+            ctx.fillStyle = getColor(index);
+            ctx.strokeStyle = getColor(index);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, sizeX, sizeY, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        // Gambar ekor
+        function drawTail(segment, prevSegment) {
+            const dx = prevSegment.x - segment.x;
+            const dy = prevSegment.y - segment.y;
+            const angle = Math.atan2(dy, dx);
+
+            ctx.save();
+            ctx.translate(segment.x, segment.y);
+            ctx.rotate(angle);
+
+            ctx.fillStyle = getColor(segmentCount - 1);
+            ctx.strokeStyle = getColor(segmentCount - 1);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(5, 0);
+            ctx.lineTo(-8, 5);
+            ctx.lineTo(-8, -5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        // Gambar halangan
+        function drawObstacles() {
+            obstacles.forEach(obs => {
+                ctx.fillStyle = '#333';
+                ctx.strokeStyle = '#444';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(obs.x, obs.y, obs.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.strokeStyle = '#555';
+                ctx.beginPath();
+                ctx.arc(obs.x, obs.y, obs.size / 2, 0, Math.PI * 2);
+                ctx.stroke();
+            });
+        }
+
+        // Gambar skor
+        function drawScore() {
+            ctx.fillStyle = '#fff';
+            ctx.font = '20px Arial';
+            ctx.textAlign = 'left';
+            ctx.fillText(`Skor: ${Math.floor(score)}`, 20, 35);
+        }
+
+        // Gambar semua
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (isGameOver) return;
+
+            // Target
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(target.x, target.y, 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Halangan
+            drawObstacles();
+
+            // Kepala
+            drawHead(snake[0]);
+
+            // Badan + Sayap
+            for (let i = 1; i < segmentCount - 1; i++) {
+                drawBodySegment(snake[i], i, snake[i-1]);
+                if (wingSegments.includes(i)) {
+                    drawWings(snake[i], i, snake[i-1]);
+                }
+            }
+
+            // Ekor
+            drawTail(snake[segmentCount - 1], snake[segmentCount - 2]);
+
+            // Garis penghubung
+            ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            snake.forEach(seg => ctx.lineTo(seg.x, seg.y));
+            ctx.stroke();
+
+            // Skor
+            drawScore();
+        }
+
+        // Loop game
+        function gameLoop() {
+            moveSnake();
+            checkCollision();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Tombol main lagi
+        restartBtn.addEventListener('click', initGame);
+
+        // MULAI GAME SEKARANG
+        initGame();
+        gameLoop();
+    </script>
+</body>
+</html>
